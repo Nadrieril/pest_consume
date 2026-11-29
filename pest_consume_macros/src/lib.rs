@@ -13,10 +13,12 @@ use proc_macro::TokenStream;
 /// See [pest_consume](https://docs.rs/pest_consume) for documentation.
 #[proc_macro_attribute]
 pub fn parser(attrs: TokenStream, input: TokenStream) -> TokenStream {
-    TokenStream::from(match make_parser::make_parser(attrs, input) {
-        Ok(tokens) => tokens,
-        Err(err) => err.to_compile_error(),
-    })
+    TokenStream::from(
+        match make_parser::make_parser(attrs.into(), input.into()) {
+            Ok(tokens) => tokens,
+            Err(err) => err.to_compile_error(),
+        },
+    )
 }
 
 /// See [pest_consume](https://docs.rs/pest_consume) for documentation.
