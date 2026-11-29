@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::iter;
 
 use quote::quote;
@@ -139,13 +139,16 @@ impl Parse for PrecClimbArgs {
 
 fn collect_aliases(
     imp: &mut ItemImpl,
-) -> Result<HashMap<Ident, Vec<AliasSrc>>> {
+) -> Result<BTreeMap<Ident, Vec<AliasSrc>>> {
     let functions = imp.items.iter_mut().flat_map(|item| match item {
         ImplItem::Method(m) => Some(m),
         _ => None,
     });
 
-    let mut alias_map = HashMap::new();
+    // Ordered, so that what is generated from it is the same on every expansion: a std `HashMap` iterates in an
+    // order that differs from one map to the next, so each expansion listed the aliases in a different order, and
+    // every crate using the parser compiled to different bytes each time.
+    let mut alias_map = BTreeMap::new();
     for function in functions {
         let fn_name = function.sig.ident.clone();
         let mut alias_attrs = function
@@ -204,7 +207,7 @@ fn extract_ident_argument(input_arg: &FnArg) -> Result<Ident> {
 
 fn parse_fn<'a>(
     function: &'a mut ImplItemMethod,
-    alias_map: &mut HashMap<Ident, Vec<AliasSrc>>,
+    alias_map: &mut BTreeMap<Ident, Vec<AliasSrc>>,
 ) -> Result<ParsedFn<'a>> {
     if function.sig.inputs.len() != 1 {
         return Err(Error::new(
@@ -324,13 +327,13 @@ fn apply_special_attrs(f: &mut ParsedFn, rule_enum: &Path) -> Result<()> {
 }
 
 pub fn make_parser(
-    attrs: proc_macro::TokenStream,
-    input: proc_macro::TokenStream,
+    attrs: proc_macro2::TokenStream,
+    input: proc_macro2::TokenStream,
 ) -> Result<proc_macro2::TokenStream> {
-    let attrs: MakeParserAttrs = syn::parse(attrs)?;
+    let attrs: MakeParserAttrs = syn::parse2(attrs)?;
     let parser = &attrs.parser;
     let rule_enum = &attrs.rule_enum;
-    let mut imp: ItemImpl = syn::parse(input)?;
+    let mut imp: ItemImpl = syn::parse2(input)?;
 
     let mut alias_map = collect_aliases(&mut imp)?;
     let rule_alias_branches: Vec<_> = alias_map
@@ -439,4 +442,43 @@ pub fn make_parser(
 
         #imp
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::make_parser;
+    use quote::quote;
+
+    // A parser whose methods alias many rules: the code generated for it must be the same every time it is
+    // generated, so that a crate using it compiles to the same bytes on every build.
+    #[test]
+    fn the_generated_parser_is_the_same_every_time() {
+        let expand = || {
+            make_parser(
+                quote!(),
+                quote! {
+                    impl P {
+                        #[alias(a0)] fn r0(input: Node) -> R { unimplemented!() }
+                        #[alias(a1)] fn r1(input: Node) -> R { unimplemented!() }
+                        #[alias(a2)] fn r2(input: Node) -> R { unimplemented!() }
+                        #[alias(a3)] fn r3(input: Node) -> R { unimplemented!() }
+                        #[alias(a4)] fn r4(input: Node) -> R { unimplemented!() }
+                        #[alias(a5)] fn r5(input: Node) -> R { unimplemented!() }
+                        #[alias(a6)] fn r6(input: Node) -> R { unimplemented!() }
+                        #[alias(a7)] fn r7(input: Node) -> R { unimplemented!() }
+                        #[alias(a8)] fn r8(input: Node) -> R { unimplemented!() }
+                        #[alias(a9)] fn r9(input: Node) -> R { unimplemented!() }
+                        #[alias(a0, shortcut = true)] fn s0(input: Node) -> R { unimplemented!() }
+                        #[alias(a5)] fn s5(input: Node) -> R { unimplemented!() }
+                    }
+                },
+            )
+            .unwrap()
+            .to_string()
+        };
+        let first = expand();
+        for _ in 0..16 {
+            assert_eq!(expand(), first);
+        }
+    }
 }
